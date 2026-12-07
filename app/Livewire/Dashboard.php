@@ -94,7 +94,7 @@ class Dashboard extends Component
 
         return $this->gamesQuery()
             ->where('status', GameStatus::Scheduled)
-            ->where('date_time', '>=', now())
+            ->where('date_time', '>=', now()->startOfDay())
             ->orderBy('date_time')
             ->limit(5)
             ->get();

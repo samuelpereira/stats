@@ -98,6 +98,39 @@ test('the dashboard hides games from teams that are not enabled', function () {
         ->assertDontSee('Hidden Opponent');
 });
 
+test('the dashboard keeps scheduled games in the upcoming list until the end of their day', function () {
+    $this->travelTo(now()->setTime(18, 0));
+
+    $club = Club::factory()->create();
+    $access = User::factory()->clubAccessFor($club)->create();
+    $season = Season::factory()->current()->create();
+    $team = Team::factory()->create(['club_id' => $club->id, 'season_id' => $season->id]);
+    Game::factory()->create([
+        'team_id' => $team->id,
+        'opponent' => 'Started Today Opponent',
+        'date_time' => now()->setTime(16, 0),
+        'status' => GameStatus::Scheduled,
+    ]);
+    Game::factory()->create([
+        'team_id' => $team->id,
+        'opponent' => 'Yesterday Opponent',
+        'date_time' => now()->subDay()->setTime(16, 0),
+        'status' => GameStatus::Scheduled,
+    ]);
+    Game::factory()->create([
+        'team_id' => $team->id,
+        'opponent' => 'Played Today Opponent',
+        'date_time' => now()->setTime(10, 0),
+        'status' => GameStatus::Played,
+    ]);
+
+    Livewire::actingAs($access)
+        ->test(Dashboard::class)
+        ->assertSee('Started Today Opponent')
+        ->assertDontSee('Yesterday Opponent')
+        ->assertDontSee('Played Today Opponent');
+});
+
 test('the dashboard recent games list only includes past games with a statistics log', function () {
     $club = Club::factory()->create();
     $access = User::factory()->clubAccessFor($club)->create();
