@@ -186,12 +186,17 @@
             </div>
         @endunless
 
+        <div class="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-200 bg-white px-4 py-3 shadow-sm sm:px-6">
+            <span class="text-sm font-medium text-zinc-700">{{ __('Periods') }}</span>
+            @include('livewire.statistics.partials.period-filter')
+        </div>
+
         <div class="mt-4 rounded-lg border border-zinc-200 bg-white shadow-sm">
             <div class="border-b border-zinc-200 px-4 py-3 sm:px-6">
                 <h2 class="text-base font-semibold">{{ __('Individual statistics') }}</h2>
             </div>
             @include('livewire.statistics.partials.box-score-table', [
-                'boxScore' => $boxScore,
+                'boxScore' => $individualBoxScore,
                 'teamName' => $teamName,
                 'opponentName' => $opponentName,
                 'markColor' => $teamColor,

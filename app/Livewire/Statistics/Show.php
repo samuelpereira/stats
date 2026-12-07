@@ -34,6 +34,13 @@ class Show extends Component
 
     public string $lineupSort = 'points';
 
+    /**
+     * Periods counted in the individual, lineup and matchup statistics; empty means every period.
+     *
+     * @var list<int>
+     */
+    public array $statsQuarters = [];
+
     public function mount(Game $game): void
     {
         $this->authorize('collect', $game);
@@ -107,10 +114,40 @@ class Show extends Component
         Flux::toast(variant: 'success', text: __('Link copied.'));
     }
 
+    public function showAllStatsQuarters(): void
+    {
+        $this->statsQuarters = [];
+    }
+
+    public function toggleStatsQuarter(int $quarter): void
+    {
+        $available = array_keys($this->game->pointsByQuarter());
+
+        if (! in_array($quarter, $available, true)) {
+            return;
+        }
+
+        $selected = array_values(array_filter(
+            $this->statsQuarters,
+            fn (mixed $value): bool => in_array($value, $available, true),
+        ));
+
+        $selected = in_array($quarter, $selected, true)
+            ? array_values(array_diff($selected, [$quarter]))
+            : [...$selected, $quarter];
+
+        sort($selected);
+
+        $this->statsQuarters = count($selected) === count($available) ? [] : $selected;
+    }
+
     public function render(): View
     {
         $boxScore = $this->game->boxScore();
         $pointsByQuarter = $this->game->pointsByQuarter();
+        $quarters = $this->statsQuarters === [] ? null : $this->statsQuarters;
+        $individualBoxScore = $quarters === null ? $boxScore : $this->game->boxScore($quarters);
+        $individualBoxScore['players'] = $this->sortBoxScorePlayers($individualBoxScore['players']);
         $weAreHome = $this->game->home_away === HomeAway::Home;
 
         $periods = [];
@@ -119,6 +156,7 @@ class Show extends Component
 
         foreach ($pointsByQuarter as $quarter => $sides) {
             $periods[] = [
+                'quarter' => (int) $quarter,
                 'label' => $this->periodLabel((int) $quarter),
                 'home' => $sides['home'],
                 'away' => $sides['away'],
@@ -127,8 +165,8 @@ class Show extends Component
             $awayTotal += $sides['away'];
         }
 
-        $homeLine = $weAreHome ? $boxScore['team'] : $boxScore['opponent'];
-        $awayLine = $weAreHome ? $boxScore['opponent'] : $boxScore['team'];
+        $homeLine = $weAreHome ? $individualBoxScore['team'] : $individualBoxScore['opponent'];
+        $awayLine = $weAreHome ? $individualBoxScore['opponent'] : $individualBoxScore['team'];
         $homeName = $weAreHome ? $this->game->team->name : $this->game->opponent;
         $awayName = $weAreHome ? $this->game->opponent : $this->game->team->name;
         [$courtPlayers, $benchPlayers] = $this->splitSquad($boxScore['players'], $boxScore['court']);
@@ -138,6 +176,7 @@ class Show extends Component
 
         return view('livewire.statistics.show', [
             'boxScore' => $boxScore,
+            'individualBoxScore' => $individualBoxScore,
             'courtPlayers' => $courtPlayers,
             'benchPlayers' => $benchPlayers,
             'periods' => $periods,
@@ -146,7 +185,7 @@ class Show extends Component
             'matchups' => $this->matchups($homeLine, $awayLine),
             'shotChartsByPeriod' => $this->filteredShotChartsByPeriod(),
             'gameFlow' => $this->game->gameFlow(),
-            'lineupStats' => $this->sortLineupStats($this->game->lineupStats()),
+            'lineupStats' => $this->sortLineupStats($this->game->lineupStats($quarters)),
             'homeShotChartPlayers' => $this->game->shotChartPlayers(HomeAway::Home),
             'awayShotChartPlayers' => $this->game->shotChartPlayers(HomeAway::Away),
             'homeColor' => $defaultColors['home_color']->hex(),

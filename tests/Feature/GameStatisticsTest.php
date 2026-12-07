@@ -558,3 +558,130 @@ test('a club cannot open another clubs game statistics', function () {
 
     $this->actingAs($account)->get(route('statistics.show', $game))->assertForbidden();
 });
+
+/**
+ * @return array{0: Game, 1: User, 2: Player, 3: Player, 4: Player}
+ */
+function twoQuarterGame(): array
+{
+    $club = Club::factory()->create();
+    $team = Team::factory()->create(['club_id' => $club->id]);
+    $member = User::factory()->memberOf($club)->withTeams($team)->create();
+    $game = Game::factory()->create(['team_id' => $team->id, 'home_away' => HomeAway::Home]);
+    $starter = Player::factory()->create(['team_id' => $team->id, 'name' => 'Alex Reed', 'number' => 7]);
+    $bench = Player::factory()->create(['team_id' => $team->id, 'name' => 'Casey Dunn', 'number' => 11]);
+    $stayer = Player::factory()->create(['team_id' => $team->id, 'name' => 'Nia Costa', 'number' => 4]);
+
+    $game->players()->attach([
+        $starter->id => ['starter' => true],
+        $stayer->id => ['starter' => true],
+        $bench->id => ['starter' => false],
+    ]);
+
+    $events = [
+        [null, null, null, StatType::QuarterStarted, 1, '10:00'],
+        [$starter->id, null, HomeAway::Home, StatType::TwoPointMade, 1, '09:00'],
+        [$bench->id, $starter->id, HomeAway::Home, StatType::Substitution, 1, '05:00'],
+        [null, null, null, StatType::QuarterEnded, 1, '00:00'],
+        [null, null, null, StatType::QuarterStarted, 2, '10:00'],
+        [$bench->id, null, HomeAway::Home, StatType::ThreePointMade, 2, '08:00'],
+        [null, null, HomeAway::Away, StatType::FreeThrowMade, 2, '07:00'],
+        [null, null, null, StatType::QuarterEnded, 2, '00:00'],
+    ];
+
+    foreach ($events as [$playerId, $outgoingId, $side, $type, $quarter, $clock]) {
+        GameEvent::factory()->create([
+            'game_id' => $game->id,
+            'player_id' => $playerId,
+            'outgoing_player_id' => $outgoingId,
+            'home_away' => $side,
+            'type' => $type,
+            'quarter' => $quarter,
+            'clock' => $clock,
+        ]);
+    }
+
+    return [$game, $member, $starter, $bench, $stayer];
+}
+
+test('the box score can count only the selected quarters', function () {
+    [$game, , $starter, $bench, $stayer] = twoQuarterGame();
+
+    $all = collect($game->boxScore()['players'])->keyBy('id');
+    $firstQuarter = collect($game->boxScore([1])['players'])->keyBy('id');
+    $secondQuarter = $game->boxScore([2]);
+    $secondQuarterPlayers = collect($secondQuarter['players'])->keyBy('id');
+
+    expect($all[$starter->id]['points'])->toBe(2)
+        ->and($all[$bench->id]['points'])->toBe(3)
+        ->and($all[$bench->id]['seconds'])->toBe(15 * 60)
+        ->and($all[$stayer->id]['seconds'])->toBe(20 * 60)
+        ->and($firstQuarter[$starter->id]['points'])->toBe(2)
+        ->and($firstQuarter[$starter->id]['seconds'])->toBe(5 * 60)
+        ->and($firstQuarter[$starter->id]['plusMinus'])->toBe(2)
+        ->and($firstQuarter[$bench->id]['points'])->toBe(0)
+        ->and($firstQuarter[$bench->id]['seconds'])->toBe(5 * 60)
+        ->and($firstQuarter[$bench->id]['plusMinus'])->toBe(0)
+        ->and($secondQuarterPlayers[$starter->id]['points'])->toBe(0)
+        ->and($secondQuarterPlayers[$starter->id]['seconds'])->toBe(0)
+        ->and($secondQuarterPlayers[$bench->id]['points'])->toBe(3)
+        ->and($secondQuarterPlayers[$bench->id]['seconds'])->toBe(10 * 60)
+        ->and($secondQuarterPlayers[$bench->id]['plusMinus'])->toBe(2)
+        ->and($secondQuarterPlayers[$stayer->id]['seconds'])->toBe(10 * 60)
+        ->and($secondQuarter['team']['points'])->toBe(3)
+        ->and($secondQuarter['team']['seconds'])->toBe(20 * 60)
+        ->and($secondQuarter['opponent']['points'])->toBe(1)
+        ->and($game->boxScore([1, 2])['players'])->toEqual($game->boxScore()['players']);
+});
+
+test('the individual, lineup and matchup statistics share a filter for a combination of quarters', function () {
+    [$game, $member, $starter, $bench] = twoQuarterGame();
+
+    $component = Livewire::actingAs($member)
+        ->test(StatisticsShow::class, ['game' => $game])
+        ->assertSet('statsQuarters', [])
+        ->assertSeeInOrder([__('Periods'), __('All'), 'Q1', 'Q2', 'Q3', 'Q4', __('Individual statistics'), __('Lineup stats'), __('Matchup')])
+        ->assertViewHas('matchups', fn (array $matchups): bool => $matchups[0]['left'] === '5' && $matchups[0]['right'] === '1')
+        ->call('toggleStatsQuarter', 2)
+        ->assertSet('statsQuarters', [2])
+        ->assertViewHas('individualBoxScore', fn (array $boxScore): bool => collect($boxScore['players'])->firstWhere('id', $starter->id)['points'] === 0
+            && collect($boxScore['players'])->firstWhere('id', $bench->id)['points'] === 3)
+        ->assertViewHas('boxScore', fn (array $boxScore): bool => collect($boxScore['players'])->firstWhere('id', $starter->id)['points'] === 2)
+        ->assertViewHas('matchups', fn (array $matchups): bool => $matchups[0]['label'] === 'PTS' && $matchups[0]['left'] === '3' && $matchups[0]['right'] === '1')
+        ->assertViewHas('lineupStats', fn (array $lineups): bool => count($lineups) === 1 && $lineups[0]['points'] === 3 && $lineups[0]['seconds'] === 10 * 60)
+        ->call('toggleStatsQuarter', 1)
+        ->assertSet('statsQuarters', [1, 2])
+        ->call('toggleStatsQuarter', 2)
+        ->assertSet('statsQuarters', [1])
+        ->call('toggleStatsQuarter', 9)
+        ->assertSet('statsQuarters', [1])
+        ->call('showAllStatsQuarters')
+        ->assertSet('statsQuarters', []);
+
+    foreach ([1, 2, 3, 4] as $quarter) {
+        $component->call('toggleStatsQuarter', $quarter);
+    }
+
+    $component->assertSet('statsQuarters', []);
+});
+
+test('lineup stats can count only the selected quarters', function () {
+    [$game, , $starter, $bench, $stayer] = twoQuarterGame();
+
+    $firstQuarter = $game->lineupStats([1]);
+    $secondQuarter = $game->lineupStats([2]);
+    $ids = fn (array $line): array => collect($line['players'])->pluck('id')->sort()->values()->all();
+
+    expect($firstQuarter)->toHaveCount(2)
+        ->and($secondQuarter)->toHaveCount(1)
+        ->and($ids($secondQuarter[0]))->toEqual(collect([$bench->id, $stayer->id])->sort()->values()->all())
+        ->and($secondQuarter[0]['seconds'])->toBe(10 * 60)
+        ->and($secondQuarter[0]['points'])->toBe(3)
+        ->and($secondQuarter[0]['opponentPoints'])->toBe(1);
+
+    $starters = collect($firstQuarter)->first(fn (array $line): bool => in_array($starter->id, collect($line['players'])->pluck('id')->all(), true));
+
+    expect($starters['seconds'])->toBe(5 * 60)
+        ->and($starters['points'])->toBe(2)
+        ->and($game->lineupStats([1, 2]))->toEqual($game->lineupStats());
+});

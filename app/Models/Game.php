@@ -504,6 +504,7 @@ class Game extends Model
     }
 
     /**
+     * @param  list<int>|null  $quarters  Count only these periods (1-4 quarters, 5+ overtimes); null counts every period.
      * @return array{
      *     players: list<array{id: int, number: int|null, name: string, starter: bool, seconds: int, minutes: string, plusMinus: int, points: int, twoMade: int, twoAttempts: int, threeMade: int, threeAttempts: int, freeMade: int, freeAttempts: int, offensiveRebounds: int, defensiveRebounds: int, assists: int, turnovers: int, steals: int, blocks: int, fouls: int, technicalFouls: int}>,
      *     court: list<int>,
@@ -511,14 +512,14 @@ class Game extends Model
      *     opponent: array{points: int, twoMade: int, twoAttempts: int, threeMade: int, threeAttempts: int, freeMade: int, freeAttempts: int, offensiveRebounds: int, defensiveRebounds: int, assists: int, turnovers: int, steals: int, blocks: int, fouls: int, technicalFouls: int}
      * }
      */
-    public function boxScore(): array
+    public function boxScore(?array $quarters = null): array
     {
         $players = $this->players()->orderBy('number')->orderBy('name')->get();
         $eventsById = $this->events()->orderBy('id')->get();
         $latest = $this->latestLiveEvent();
         $marker = $eventsById->reverse()->first(fn (GameEvent $event): bool => $event->type->isPeriod());
         $periodOpen = $marker instanceof GameEvent && $marker->type === StatType::QuarterStarted;
-        $lineup = $this->lineupState($latest instanceof GameEvent ? $latest->clock : '00:00', $periodOpen);
+        $lineup = $this->lineupState($latest instanceof GameEvent ? $latest->clock : '00:00', $periodOpen, $quarters);
         $seconds = $lineup['seconds'];
         $events = GameEvent::sortChronologically($eventsById);
 
@@ -552,6 +553,10 @@ class Game extends Model
                 if (! in_array($incomingId, $onCourt, true)) {
                     $onCourt[] = $incomingId;
                 }
+            }
+
+            if ($quarters !== null && ! in_array($event->quarter, $quarters, true)) {
+                continue;
             }
 
             $scored = $event->type->points();
@@ -750,9 +755,10 @@ class Game extends Model
     /**
      * Who is on the court, and how many seconds each squad player has played.
      *
+     * @param  list<int>|null  $quarters  Count playing time only in these periods; null counts every period.
      * @return array{court: list<int>, seconds: array<int, int>}
      */
-    public function lineupState(string $clock, bool $counting): array
+    public function lineupState(string $clock, bool $counting, ?array $quarters = null): array
     {
         $lineup = [];
 
@@ -763,16 +769,18 @@ class Game extends Model
         $openedAt = [];
         $played = [];
         $running = false;
+        $counted = true;
 
         $events = $this->events()
             ->chronological()
-            ->get(['id', 'type', 'clock', 'player_id', 'outgoing_player_id']);
+            ->get(['id', 'type', 'quarter', 'clock', 'player_id', 'outgoing_player_id']);
 
         foreach ($events as $event) {
             $mark = self::clockToSeconds($event->clock);
 
             if ($event->type === StatType::QuarterStarted) {
                 $running = true;
+                $counted = $quarters === null || in_array($event->quarter, $quarters, true);
 
                 foreach ($lineup as $playerId) {
                     $openedAt[$playerId] = $mark;
@@ -782,8 +790,10 @@ class Game extends Model
             }
 
             if ($event->type === StatType::QuarterEnded) {
-                foreach ($openedAt as $playerId => $from) {
-                    $played[$playerId] = ($played[$playerId] ?? 0) + max(0, $from - $mark);
+                if ($counted) {
+                    foreach ($openedAt as $playerId => $from) {
+                        $played[$playerId] = ($played[$playerId] ?? 0) + max(0, $from - $mark);
+                    }
                 }
 
                 $openedAt = [];
@@ -800,7 +810,10 @@ class Game extends Model
             $incomingId = (int) $event->player_id;
 
             if ($running && isset($openedAt[$outgoingId])) {
-                $played[$outgoingId] = ($played[$outgoingId] ?? 0) + max(0, $openedAt[$outgoingId] - $mark);
+                if ($counted) {
+                    $played[$outgoingId] = ($played[$outgoingId] ?? 0) + max(0, $openedAt[$outgoingId] - $mark);
+                }
+
                 unset($openedAt[$outgoingId]);
             }
 
@@ -823,7 +836,7 @@ class Game extends Model
             }
         }
 
-        if ($counting && $running) {
+        if ($counting && $running && $counted) {
             $mark = self::clockToSeconds($clock);
 
             foreach ($openedAt as $playerId => $from) {
@@ -841,6 +854,8 @@ class Game extends Model
      * Totals for each distinct court five: time together, points scored and conceded,
      * and our shooting while that five was on court.
      *
+     *
+     * @param  list<int>|null  $quarters  Count only these periods; null counts every period.
      * @return list<array{
      *     players: list<array{id: int, number: int|null, name: string, label: string}>,
      *     seconds: int,
@@ -864,7 +879,7 @@ class Game extends Model
      *     technicalFouls: int
      * }>
      */
-    public function lineupStats(): array
+    public function lineupStats(?array $quarters = null): array
     {
         $playersById = $this->players()
             ->get(['players.id', 'players.number', 'players.name'])
@@ -886,6 +901,7 @@ class Game extends Model
 
         $lineups = [];
         $running = false;
+        $counted = true;
         $openedAt = 0;
 
         $track = function (int $mark) use (&$lineups, &$onCourt, &$openedAt): void {
@@ -900,13 +916,14 @@ class Game extends Model
 
             if ($event->type === StatType::QuarterStarted) {
                 $running = true;
+                $counted = $quarters === null || in_array($event->quarter, $quarters, true);
                 $openedAt = $mark;
 
                 continue;
             }
 
             if ($event->type === StatType::QuarterEnded) {
-                if ($running) {
+                if ($running && $counted) {
                     $track($mark);
                 }
 
@@ -920,7 +937,7 @@ class Game extends Model
                     continue;
                 }
 
-                if ($running) {
+                if ($running && $counted) {
                     $track($mark);
                 }
 
@@ -942,6 +959,10 @@ class Game extends Model
                 continue;
             }
 
+            if ($quarters !== null && ! in_array($event->quarter, $quarters, true)) {
+                continue;
+            }
+
             $key = $this->lineupKey($onCourt);
             $lineups[$key] ??= $this->emptyLineupLine($onCourt);
             $this->addLineupStat($lineups[$key], $event);
@@ -949,7 +970,7 @@ class Game extends Model
 
         $latest = $events->last();
 
-        if ($running && $latest instanceof GameEvent) {
+        if ($running && $counted && $latest instanceof GameEvent) {
             $track(self::clockToSeconds($latest->clock));
         }
 
