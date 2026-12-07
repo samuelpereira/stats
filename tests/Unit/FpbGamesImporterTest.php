@@ -111,3 +111,26 @@ HTML;
         ->and($athletes[0]['position'])->toBe('Base')
         ->and($athletes[0]['number'])->toBe('7');
 });
+
+test('fpb parse players capitalises only the first letter of each name part', function () {
+    $html = <<<'HTML'
+<div class="roster__player">
+<a href="/atletas/4243"></a>
+<h2 class="header__heading">JOÃO DOS SANTOS ÁVILA</h2>
+</div>
+HTML;
+
+    $athletes = app(FpbGamesImporter::class)->parsePlayers($html);
+
+    expect($athletes[0]['name'])->toBe('João dos Santos Ávila');
+});
+
+test('fpb format person name handles connectives, hyphens and apostrophes', function (string $raw, string $expected) {
+    expect(app(FpbGamesImporter::class)->formatPersonName($raw))->toBe($expected);
+})->with([
+    ['MARIA DA SILVA E COSTA', 'Maria da Silva e Costa'],
+    ['ana-rita PEREIRA', 'Ana-Rita Pereira'],
+    ["JOANA D'ALMEIDA", "Joana D'Almeida"],
+    ['Sample Athlete', 'Sample Athlete'],
+    ['DE SOUSA', 'De Sousa'],
+]);

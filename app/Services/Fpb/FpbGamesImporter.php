@@ -399,7 +399,7 @@ class FpbGamesImporter
 
             $athletes[$idMatch[1]] = [
                 'fpb_id' => $idMatch[1],
-                'name' => $this->clean($name[1]),
+                'name' => $this->formatPersonName($this->clean($name[1])),
                 'position' => isset($position[1]) ? $this->clean($position[1]) : '',
                 'number' => $number[1] ?? '',
                 'photo_url' => $photo[1] ?? '',
@@ -699,6 +699,30 @@ class FpbGamesImporter
         $value = strip_tags($value);
 
         return trim(preg_replace('/\s+/u', ' ', $value) ?? '');
+    }
+
+    /**
+     * Capitalise only the first letter of each part of a person's name,
+     * keeping Portuguese connectives such as "da" or "dos" in lower case.
+     */
+    public function formatPersonName(string $value): string
+    {
+        $connectives = ['da', 'das', 'de', 'do', 'dos', 'e'];
+        $words = explode(' ', mb_strtolower($value, 'UTF-8'));
+
+        foreach ($words as $index => $word) {
+            if ($index > 0 && in_array($word, $connectives, true)) {
+                continue;
+            }
+
+            $words[$index] = preg_replace_callback(
+                "/(^|[-'’])(\\p{L})/u",
+                fn (array $match): string => $match[1].mb_strtoupper($match[2], 'UTF-8'),
+                $word,
+            ) ?? $word;
+        }
+
+        return implode(' ', $words);
     }
 
     protected function nameMatchesTeam(string $fpbName, Team $team): bool
